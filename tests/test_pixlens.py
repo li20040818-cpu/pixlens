@@ -35,7 +35,7 @@ class TestCore(unittest.TestCase):
     def test_parse_bad_header(self):
         _, issues = pixlens.parse_level("00XX01")
         self.assertEqual(issues[0]["level"], "error")
-        self.assertIn("position 0", issues[0]["problem"])
+        self.assertIn("length at 0", issues[0]["problem"])
 
     def test_normalize(self):
         self.assertEqual(pixlens.normalize("  São   Paulo "), "SAO PAULO")
