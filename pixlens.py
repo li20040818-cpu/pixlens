@@ -264,3 +264,116 @@ def validate(payload):
         elif crc_value != expected:
             warn(issues, "63", "CRC hex should be uppercase", f"write {expected}")
     return issues, fields
+
+
+
+def clean_text(text, limit, label, problems):
+    clean = normalize(text)
+    if not clean:
+        problems.append(f"{label} is empty after normalization")
+    elif len(clean) > limit:
+        problems.append(f"{label} '{clean}' has {len(clean)} chars, limit is {limit}")
+    elif not re.fullmatch(r"[A-Z0-9 .'-]+", clean):
+        problems.append(f"{label} '{clean}' has characters BR Code cannot carry")
+    return clean
+
+
+def build(key=None, url=None, name="", city="", amount=None, txid=None, description=None):
+    """Return (payload, warnings); raise ValueError listing every problem."""
+    problems, warnings = [], []
+    if bool(key) == bool(url):
+        problems.append("give exactly one of --key (static) or --url (dynamic)")
+    if key:
+        kind, problem = classify_key(key)
+        if problem: problems.append(f"invalid {kind} key: {problem}")
+    if url and (" " in url or "://" in url):
+        problems.append("URL must be bare host/path, without scheme or spaces")
+    if description and url:
+        problems.append("description belongs to static payloads; dynamic data is remote")
+    if description and len(description) > 72:
+        problems.append("description is over 72 chars")
+    clean_name = clean_text(name, 25, "name", problems)
+    clean_city = clean_text(city, 15, "city", problems)
+    for label, original, clean in (("name", name, clean_name), ("city", city, clean_city)):
+        if clean and clean != original:
+            warnings.append(f"{label} normalized to '{clean}'")
+    if amount is not None and not valid_amount(amount):
+        problems.append(f"amount '{amount}' must be positive, dot, up to 2 decimals")
+    if txid is not None and not TXID.fullmatch(txid):
+        problems.append(f"txid '{txid}' must be 1-25 letters/digits")
+    account = tlv("00", GUI) + (tlv("01", key) if key else tlv("25", url or ""))
+    if description: account += tlv("02", description)
+    if len(account) > 99:
+        problems.append(f"account template would be {len(account)} chars, limit 99; "
+                        "shorten the key or description")
+    if problems:
+        raise ValueError("\n".join(problems))
+    parts = [tlv("00", "01")]
+    if url: parts.append(tlv("01", "12"))  # Dynamic payloads are single-use.
+    parts += [tlv("26", account), tlv("52", "0000"), tlv("53", "986")]
+    if amount is not None: parts.append(tlv("54", f"{Decimal(amount):.2f}"))
+    parts += [tlv("58", "BR"), tlv("59", clean_name), tlv("60", clean_city),
+              tlv("62", tlv("05", txid or "***"))]
+    body = "".join(parts) + "6304"
+    return body + crc16(body), warnings
+
+
+def summarize(fields, show_key=False):
+    account = parse_level(first(fields, "26") or "")[0]
+    additional = parse_level(first(fields, "62") or "")[0]
+    key, url = first(account, "01"), first(account, "25")
+    kind = classify_key(key)[0] if key else None
+    shown_key = key if show_key else (mask_key(key) if key else None)
+    return {"type": "dynamic" if url else "static", "receiver": first(fields, "59"),
+            "city": first(fields, "60"), "key_type": kind, "key": shown_key,
+            "url": url, "amount": first(fields, "54"),
+            "txid": first(additional, "05"), "description": first(account, "02")}
+
+
+def tree(fields, labels=LABELS, show_key=False, parent=None):
+    rows = []
+    for fid, value, _ in fields:
+        shown = mask_key(value) if parent == "26" and fid == "01" and not show_key else value
+        row = {"id": fid, "label": labels.get(fid, "Unknown field"), "value": shown}
+        if parent is None and fid in SUBLABELS:
+            row["children"] = tree(parse_level(value)[0], SUBLABELS[fid], show_key, fid)
+        rows.append(row)
+    return rows
+
+
+def render_tree(rows, depth=0):
+    lines = []
+    for row in rows:
+        value = "" if "children" in row else f": {row['value']}"
+        lines.append(f"{'  ' * (depth + 1)}{row['id']} {row['label']}{value}")
+        lines += render_tree(row.get("children", []), depth + 1)
+    return lines
+
+
+def render_issues(issues):
+    return [f"{i['level'].upper()} [{i['field']}] {i['problem']} Fix: {i['fix']}"
+            for i in issues]
+
+
+def render_decode(issues, fields, show_key=False):
+    summary = summarize(fields, show_key)
+    lines = [f"Type: {summary['type']}",
+             f"Receiver: {summary['receiver'] or '?'} ({summary['city'] or '?'})"]
+    if summary["key"]: lines.append(f"Key ({summary['key_type']}): {summary['key']}")
+    if summary["url"]: lines.append(f"Dynamic URL: {summary['url']} (not fetched)")
+    if summary["description"]: lines.append(f"Description: {summary['description']}")
+    amount = summary["amount"]
+    lines.append(f"Amount: BRL {amount}" if amount else "Amount: not set (payer chooses)")
+    lines.append(f"Txid: {summary['txid'] or 'none'}")
+    lines.append("Fields:")
+    lines += render_tree(tree(fields, show_key=show_key))
+    lines += render_issues(issues) or ["Validation: no errors or warnings."]
+    lines.append("Note: CRC detects alteration; it does not authenticate the receiver.")
+    return "\n".join(lines)
+
+
+def render_validate(issues):
+    errors = sum(1 for i in issues if i["level"] == "error")
+    head = f"{'INVALID' if errors else 'VALID'}: {errors} error(s), " \
+           f"{len(issues) - errors} warning(s)"
+    return "\n".join([head] + render_issues(issues))

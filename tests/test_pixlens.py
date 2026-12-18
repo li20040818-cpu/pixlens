@@ -160,3 +160,57 @@ class TestValidate(unittest.TestCase):
         self.assertTrue(errors_of(STATIC[:20] + "\x01" + STATIC[21:]))
         self.assertTrue(errors_of(STATIC[:20] + " " + STATIC[20:]))
         self.assertTrue(errors_of("not a payload at all"))
+
+
+
+class TestGenerate(unittest.TestCase):
+    def test_round_trip_static(self):
+        payload, warnings = pixlens.build(key="12345678909", name="Loja do José",
+                                          city="São Paulo", amount="10.5",
+                                          txid="PEDIDO123")
+        self.assertEqual(errors_of(payload), [])
+        issues, fields = pixlens.validate(payload)
+        summary = pixlens.summarize(fields, show_key=True)
+        self.assertEqual(summary["type"], "static")
+        self.assertEqual(summary["receiver"], "LOJA DO JOSE")
+        self.assertEqual(summary["city"], "SAO PAULO")
+        self.assertEqual(summary["key"], "12345678909")
+        self.assertEqual(summary["amount"], "10.50")
+        self.assertEqual(summary["txid"], "PEDIDO123")
+        self.assertTrue(any("normalized" in w for w in warnings))
+
+    def test_round_trip_dynamic(self):
+        payload, _ = pixlens.build(url="pix.exemplo.com.br/qr/xyz",
+                                   name="Loja Teste", city="Recife")
+        self.assertEqual(errors_of(payload), [])
+        summary = pixlens.summarize(pixlens.validate(payload)[1])
+        self.assertEqual(summary["type"], "dynamic")
+        self.assertEqual(summary["url"], "pix.exemplo.com.br/qr/xyz")
+
+    def test_generate_rejections(self):
+        base = dict(name="Loja Teste", city="Recife")
+        with self.assertRaises(ValueError):
+            pixlens.build(**base)  # Neither key nor URL.
+        with self.assertRaises(ValueError):
+            pixlens.build(key="12345678909", url="pix.exemplo.com.br/qr/x", **base)
+        with self.assertRaises(ValueError):
+            pixlens.build(key="12345678900", **base)  # Bad CPF check digits.
+        with self.assertRaises(ValueError):
+            pixlens.build(key="12345678909", name="A" * 26, city="Recife")
+        with self.assertRaises(ValueError):
+            pixlens.build(key="12345678909", amount="10,50", **base)
+        with self.assertRaises(ValueError):
+            pixlens.build(key="12345678909", txid="PED-1", **base)
+
+    def test_decode_masks_key_by_default(self):
+        issues, fields = pixlens.validate(STATIC)
+        text = pixlens.render_decode(issues, fields)
+        self.assertNotIn("123e4567-e89b-12d3-a456-426655440000", text)
+        self.assertIn("123***00", text)
+        shown = pixlens.render_decode(issues, fields, show_key=True)
+        self.assertIn("123e4567-e89b-12d3-a456-426655440000", shown)
+
+    def test_decode_summary_dynamic(self):
+        summary = pixlens.summarize(pixlens.validate(DYNAMIC)[1])
+        self.assertEqual(summary["type"], "dynamic")
+        self.assertEqual(summary["receiver"], "FULANO DE TAL")
