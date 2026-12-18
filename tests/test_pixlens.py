@@ -65,9 +65,6 @@ class TestCore(unittest.TestCase):
         self.assertNotIn("456789", pixlens.mask_key("12345678909"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 def errors_of(payload):
     issues, _ = pixlens.validate(payload)
@@ -143,9 +140,6 @@ class TestValidate(unittest.TestCase):
             self.assertEqual(not txid_errors, valid, txid)
 
     def test_bad_key_check_digit_in_payload(self):
-        payload = with_crc(STATIC.replace("0136123e4567-e89b-12d3-a456-426655440000",
-                                          "011112345678900")[:-8])
-        # Lengths shift, so rebuild the account template properly instead.
         account = pixlens.tlv("00", pixlens.GUI) + pixlens.tlv("01", "12345678900")
         body = "".join([pixlens.tlv("00", "01"), pixlens.tlv("26", account),
                         pixlens.tlv("52", "0000"), pixlens.tlv("53", "986"),
@@ -268,3 +262,6 @@ class TestAuditAndCli(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("Valid: 1", result.stdout)
         self.assertNotIn("Traceback", result.stderr)
+
+if __name__ == "__main__":
+    unittest.main()
