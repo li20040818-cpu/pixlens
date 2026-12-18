@@ -67,3 +67,96 @@ class TestCore(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def errors_of(payload):
+    issues, _ = pixlens.validate(payload)
+    return [i for i in issues if i["level"] == "error"]
+
+
+def with_crc(body_without_crc):
+    body = body_without_crc + "6304"
+    return body + pixlens.crc16(body)
+
+
+class TestValidate(unittest.TestCase):
+    def test_static_valid(self):
+        self.assertEqual(errors_of(STATIC), [])
+
+    def test_dynamic_valid(self):
+        self.assertEqual(errors_of(DYNAMIC), [])
+
+    def test_tampered_payload_fails_crc(self):
+        tampered = STATIC.replace("FULANO", "FULAN0")
+        problems = [i["problem"] for i in errors_of(tampered)]
+        self.assertTrue(any("CRC mismatch" in p for p in problems))
+
+    def test_truncated_and_trailing(self):
+        self.assertTrue(errors_of(STATIC[:-6]))
+        self.assertTrue(errors_of(STATIC + "9902AB"))
+
+    def test_missing_required_and_duplicate(self):
+        missing = with_crc(STATIC.replace("5802BR", "")[:-8])
+        self.assertTrue(any("required field 58" in i["problem"]
+                            for i in errors_of(missing)))
+        duplicate = with_crc(STATIC.replace("5802BR", "5802BR5802BR")[:-8])
+        self.assertTrue(any("appears 2 times" in i["problem"]
+                            for i in errors_of(duplicate)))
+
+    def test_wrong_gui(self):
+        payload = with_crc(STATIC.replace("br.gov.bcb.pix", "br.gov.bcb.piz")[:-8])
+        self.assertTrue(any("GUI" in i["problem"] for i in errors_of(payload)))
+
+    def test_key_and_url_together(self):
+        account = (pixlens.tlv("00", pixlens.GUI) + pixlens.tlv("01", "12345678909")
+                   + pixlens.tlv("25", "pix.exemplo.com.br/qr/abc"))
+        body = "".join([pixlens.tlv("00", "01"), pixlens.tlv("26", account),
+                        pixlens.tlv("52", "0000"), pixlens.tlv("53", "986"),
+                        pixlens.tlv("58", "BR"), pixlens.tlv("59", "LOJA TESTE"),
+                        pixlens.tlv("60", "SAO PAULO")])
+        self.assertTrue(any("both a Pix key" in i["problem"]
+                            for i in errors_of(with_crc(body))))
+
+    def test_bad_amounts(self):
+        for amount in ("0.00", "-1.00", "10,50", "10.999", "99999999999.99", "abc"):
+            payload = with_crc(STATIC.replace("5802BR", f"54{len(amount):02d}{amount}5802BR")[:-8])
+            self.assertTrue(any(i["field"] == "54" for i in errors_of(payload)), amount)
+
+    def test_good_amount(self):
+        payload = with_crc(STATIC.replace("5802BR", "540510.505802BR")[:-8])
+        self.assertEqual(errors_of(payload), [])
+
+    def test_name_too_long_and_accented(self):
+        long_name = "A" * 26
+        payload = with_crc(STATIC.replace("5913FULANO DE TAL", f"5926{long_name}")[:-8])
+        self.assertTrue(any(i["field"] == "59" for i in errors_of(payload)))
+        issues, _ = pixlens.validate(STATIC.replace("BRASILIA", "BRASÍLIA"))
+        self.assertTrue(any(i["level"] == "error" for i in issues))
+
+    def test_txid_rules(self):
+        for txid, valid in (("PEDIDO123", True), ("***", True), ("", False),
+                            ("A" * 26, False), ("PED-123", False)):
+            additional = pixlens.tlv("05", txid)
+            payload = with_crc(STATIC.replace("62070503***",
+                                              pixlens.tlv("62", additional))[:-8])
+            txid_errors = [i for i in errors_of(payload) if i["field"] == "62/05"]
+            self.assertEqual(not txid_errors, valid, txid)
+
+    def test_bad_key_check_digit_in_payload(self):
+        payload = with_crc(STATIC.replace("0136123e4567-e89b-12d3-a456-426655440000",
+                                          "011112345678900")[:-8])
+        # Lengths shift, so rebuild the account template properly instead.
+        account = pixlens.tlv("00", pixlens.GUI) + pixlens.tlv("01", "12345678900")
+        body = "".join([pixlens.tlv("00", "01"), pixlens.tlv("26", account),
+                        pixlens.tlv("52", "0000"), pixlens.tlv("53", "986"),
+                        pixlens.tlv("58", "BR"), pixlens.tlv("59", "LOJA TESTE"),
+                        pixlens.tlv("60", "SAO PAULO")])
+        self.assertTrue(any("check digits" in i["problem"]
+                            for i in errors_of(with_crc(body))))
+
+    def test_hostile_inputs(self):
+        self.assertTrue(errors_of(""))
+        self.assertTrue(errors_of("0" * 5000))
+        self.assertTrue(errors_of(STATIC[:20] + "\x01" + STATIC[21:]))
+        self.assertTrue(errors_of(STATIC[:20] + " " + STATIC[20:]))
+        self.assertTrue(errors_of("not a payload at all"))
