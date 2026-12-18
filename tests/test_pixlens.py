@@ -30,12 +30,12 @@ class TestCore(unittest.TestCase):
         fields, issues = pixlens.parse_level("5913FULANO")
         self.assertEqual(fields, [])
         self.assertEqual(issues[0]["level"], "error")
-        self.assertIn("declares 13 chars", issues[0]["problem"])
+        self.assertIn("declares 13", issues[0]["problem"])
 
     def test_parse_bad_header(self):
         _, issues = pixlens.parse_level("00XX01")
         self.assertEqual(issues[0]["level"], "error")
-        self.assertIn("length at 0", issues[0]["problem"])
+        self.assertIn("header at 0", issues[0]["problem"])
 
     def test_normalize(self):
         self.assertEqual(pixlens.normalize("  São   Paulo "), "SAO PAULO")
@@ -97,7 +97,7 @@ class TestValidate(unittest.TestCase):
 
     def test_missing_required_and_duplicate(self):
         missing = with_crc(STATIC.replace("5802BR", "")[:-8])
-        self.assertTrue(any("required field 58" in i["problem"]
+        self.assertTrue(any("required fields absent: 58" in i["problem"]
                             for i in errors_of(missing)))
         duplicate = with_crc(STATIC.replace("5802BR", "5802BR5802BR")[:-8])
         self.assertTrue(any("appears 2 times" in i["problem"]
@@ -114,7 +114,7 @@ class TestValidate(unittest.TestCase):
                         pixlens.tlv("52", "0000"), pixlens.tlv("53", "986"),
                         pixlens.tlv("58", "BR"), pixlens.tlv("59", "LOJA TESTE"),
                         pixlens.tlv("60", "SAO PAULO")])
-        self.assertTrue(any("both a Pix key" in i["problem"]
+        self.assertTrue(any("both key" in i["problem"]
                             for i in errors_of(with_crc(body))))
 
     def test_bad_amounts(self):
