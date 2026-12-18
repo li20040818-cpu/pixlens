@@ -214,3 +214,57 @@ class TestGenerate(unittest.TestCase):
         summary = pixlens.summarize(pixlens.validate(DYNAMIC)[1])
         self.assertEqual(summary["type"], "dynamic")
         self.assertEqual(summary["receiver"], "FULANO DE TAL")
+
+
+
+class TestAuditAndCli(unittest.TestCase):
+    def test_audit_mixed_batch(self):
+        priced, _ = pixlens.build(key="12345678909", name="Loja Teste",
+                                  city="Recife", amount="25.00")
+        report = pixlens.audit([STATIC, "", priced, STATIC, "garbage", DYNAMIC])
+        self.assertEqual(report["total"], 5)
+        self.assertEqual(report["valid"], 4)
+        self.assertEqual(report["invalid"], 1)
+        self.assertEqual(report["duplicates"], 1)
+        self.assertEqual(report["valid_amount_total"], "25.00")
+        self.assertEqual(report["by_masked_key"]["123***00"], 2)
+        self.assertTrue(report["frequent_errors"])
+
+    def run_cli(self, *args, stdin=""):
+        import subprocess
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return subprocess.run([sys.executable, os.path.join(root, "pixlens.py"), *args],
+                              input=stdin, capture_output=True, text=True, timeout=30)
+
+    def test_cli_exit_codes_and_json(self):
+        import json
+        ok = self.run_cli("validate", STATIC)
+        self.assertEqual(ok.returncode, 0)
+        self.assertIn("VALID", ok.stdout)
+        bad = self.run_cli("validate", STATIC.replace("FULANO", "FULAN0"))
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("CRC mismatch", bad.stdout)
+        decoded = self.run_cli("decode", "--json", STATIC)
+        data = json.loads(decoded.stdout)
+        self.assertTrue(data["valid"])
+        self.assertEqual(data["summary"]["key"], "123***00")
+        usage = self.run_cli("generate", "--name", "Loja")  # Missing --city.
+        self.assertEqual(usage.returncode, 2)
+        self.assertNotIn("Traceback", usage.stderr)
+
+    def test_cli_generate_and_stdin(self):
+        generated = self.run_cli("generate", "--key", "12345678909",
+                                 "--name", "Loja do José", "--city", "São Paulo",
+                                 "--amount", "10.50", "--txid", "PEDIDO123")
+        self.assertEqual(generated.returncode, 0)
+        payload = generated.stdout.strip()
+        self.assertEqual(errors_of(payload), [])
+        self.assertIn("normalized", generated.stderr)
+        via_stdin = self.run_cli("validate", "-", stdin=payload + "\n")
+        self.assertEqual(via_stdin.returncode, 0)
+
+    def test_cli_audit_stdin(self):
+        result = self.run_cli("audit", "-", stdin=STATIC + "\ngarbage\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Valid: 1", result.stdout)
+        self.assertNotIn("Traceback", result.stderr)

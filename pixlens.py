@@ -377,3 +377,132 @@ def render_validate(issues):
     head = f"{'INVALID' if errors else 'VALID'}: {errors} error(s), " \
            f"{len(issues) - errors} warning(s)"
     return "\n".join([head] + render_issues(issues))
+
+
+
+def audit(lines):
+    """Validate many payloads at once: totals, duplicates, sums, grouping."""
+    results, seen, by_key, amount_total = [], Counter(), Counter(), Decimal(0)
+    for number, raw in enumerate(lines, 1):
+        payload = raw.strip()
+        if not payload:
+            continue
+        issues, fields = validate(payload)
+        errors = [i["problem"] for i in issues if i["level"] == "error"]
+        summary = summarize(fields)
+        seen[payload] += 1
+        if summary["key"]: by_key[summary["key"]] += 1
+        if not errors and summary["amount"]:
+            amount_total += Decimal(summary["amount"])
+        results.append({"line": number, "valid": not errors, "errors": errors,
+                        "key": summary["key"], "amount": summary["amount"]})
+    frequent = Counter(p for r in results for p in r["errors"])
+    return {"total": len(results),
+            "valid": sum(1 for r in results if r["valid"]),
+            "invalid": sum(1 for r in results if not r["valid"]),
+            "duplicates": sum(c - 1 for c in seen.values() if c > 1),
+            "valid_amount_total": str(amount_total),
+            "by_masked_key": dict(by_key.most_common()),
+            "frequent_errors": [{"problem": p, "count": c}
+                                for p, c in frequent.most_common(5)],
+            "results": results}
+
+
+def render_audit(report):
+    lines = [f"Payloads: {report['total']}  Valid: {report['valid']}  "
+             f"Invalid: {report['invalid']}  Duplicates: {report['duplicates']}",
+             f"Sum of valid amounts: BRL {report['valid_amount_total']}"]
+    if report["by_masked_key"]:
+        lines.append("By masked key:")
+        lines += [f"  {key}: {count}" for key, count in report["by_masked_key"].items()]
+    if report["frequent_errors"]:
+        lines.append("Most frequent errors:")
+        lines += [f"  {e['count']}x {e['problem']}" for e in report["frequent_errors"]]
+    for result in report["results"]:
+        if not result["valid"]:
+            lines.append(f"Line {result['line']}: {'; '.join(result['errors'])}")
+    return "\n".join(lines)
+
+
+def read_payload(argument):
+    """Payload from argument text, an existing file path, '-' or stdin."""
+    if argument and argument != "-" and os.path.isfile(argument):
+        with open(argument, encoding="utf-8") as handle:
+            return handle.read().strip()
+    if argument and argument != "-":
+        return argument.strip()
+    return sys.stdin.read().strip()
+
+
+def read_lines(argument):
+    if argument and argument != "-":
+        with open(argument, encoding="utf-8") as handle:
+            return handle.read().splitlines()
+    return sys.stdin.read().splitlines()
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="pixlens",
+        description="Decode, validate, generate and audit Pix BR Code payloads.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("decode", "validate"):
+        cmd = sub.add_parser(name, help=f"{name} one payload")
+        cmd.add_argument("payload", nargs="?",
+                         help="payload text, file path, or - for stdin")
+        cmd.add_argument("--json", action="store_true", help="machine-readable output")
+        if name == "decode":
+            cmd.add_argument("--show-key", action="store_true",
+                             help="show the full Pix key instead of masking it")
+    gen = sub.add_parser("generate", help="generate a payload")
+    for flag, help_text in (("--key", "Pix key (static payload)"),
+                            ("--url", "dynamic payload URL, bare host/path"),
+                            ("--amount", "amount in BRL, e.g. 10.50"),
+                            ("--txid", "transaction ID, 1-25 letters/digits"),
+                            ("--description", "optional description (static only)")):
+        gen.add_argument(flag, help=help_text)
+    gen.add_argument("--name", required=True, help="receiver name (max 25 chars)")
+    gen.add_argument("--city", required=True, help="receiver city (max 15 chars)")
+    gen.add_argument("--json", action="store_true", help="machine-readable output")
+    aud = sub.add_parser("audit", help="audit many payloads, one per line")
+    aud.add_argument("file", nargs="?", help="file path, or - for stdin")
+    aud.add_argument("--json", action="store_true", help="machine-readable output")
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        if args.command in ("decode", "validate"):
+            issues, fields = validate(read_payload(args.payload))
+            errors = any(i["level"] == "error" for i in issues)
+            show_key = getattr(args, "show_key", False)
+            if args.json:
+                print(json.dumps({"valid": not errors, "issues": issues,
+                                  "summary": summarize(fields, show_key),
+                                  "fields": tree(fields, show_key=show_key)},
+                                 indent=2, ensure_ascii=False))
+            elif args.command == "decode":
+                print(render_decode(issues, fields, show_key))
+            else:
+                print(render_validate(issues))
+            return 1 if errors else 0
+        if args.command == "generate":
+            payload, warnings = build(args.key, args.url, args.name, args.city,
+                                      args.amount, args.txid, args.description)
+            for warning in warnings:
+                print(f"warning: {warning}", file=sys.stderr)
+            print(json.dumps({"payload": payload, "warnings": warnings}, indent=2)
+                  if args.json else payload)
+            return 0
+        report = audit(read_lines(args.file))
+        print(json.dumps(report, indent=2, ensure_ascii=False)
+              if args.json else render_audit(report))
+        return 1 if report["invalid"] else 0
+    except (OSError, ValueError) as error:  # Expected failures: no traceback.
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
