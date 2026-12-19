@@ -21,12 +21,20 @@ REQUIRED = ("00", "26", "52", "53", "58", "59", "60", "63")
 TXID, AMOUNT = re.compile(r"[A-Za-z0-9]{1,25}\Z"), re.compile(r"\d{1,10}(\.\d{1,2})?\Z")
 
 
-err = lambda issues, field, problem, fix: issues.append(
-    {"level": "error", "field": field, "problem": problem, "fix": fix})
-warn = lambda issues, field, problem, fix: issues.append(
-    {"level": "warning", "field": field, "problem": problem, "fix": fix})
-first = lambda fields, fid: next((v for i, v, _ in fields if i == fid), None)
-dump = lambda data: print(json.dumps(data, indent=2, ensure_ascii=False))
+def add_issue(issues, level, field, problem, fix):
+    issues.append({"level": level, "field": field, "problem": problem, "fix": fix})
+
+
+def add_error(issues, field, problem, fix): add_issue(issues, "error", field, problem, fix)
+def add_warning(issues, field, problem, fix): add_issue(issues, "warning", field, problem, fix)
+
+
+def first(fields, fid):
+    """First value with this ID, or None; duplicates are flagged elsewhere."""
+    return next((v for i, v, _ in fields if i == fid), None)
+
+
+def dump(data): print(json.dumps(data, indent=2, ensure_ascii=False))
 
 
 def crc16(text):
@@ -51,12 +59,12 @@ def parse_level(text, base=0):
     while pos < len(text):
         at, header = base + pos, text[pos:pos + 4]
         if len(header) < 4 or not (header.isascii() and header.isdigit()):
-            err(issues, "TLV", f"bad ID/length header at {at}: {header!r}", "2-digit ID + length")
+            add_error(issues, "TLV", f"bad ID/length header at {at}: {header!r}", "2-digit ID + length")
             break
         size = int(header[2:])
         value = text[pos + 4:pos + 4 + size]
         if len(value) < size:
-            err(issues, header[:2], f"{header[:2]} at {at} declares {size}, {len(value)} remain", "fix length")
+            add_error(issues, header[:2], f"at {at} declares {size}, {len(value)} remain", "fix length")
             break
         fields.append((header[:2], value, at))
         pos += 4 + size
@@ -104,7 +112,7 @@ def valid_amount(text): return bool(AMOUNT.fullmatch(text)) and Decimal(text) > 
 def check_account(issues, account):
     sub_ids = [fid for fid, _, _ in account]
     dup = [fid for fid, c in Counter(sub_ids).items() if c > 1]
-    if dup: err(issues, "26", f"duplicated subfields: {', '.join(dup)}", "keep one copy each")
+    if dup: add_error(issues, "26", f"duplicated subfields: {', '.join(dup)}", "keep one copy each")
     gui, key, url = first(account, "00"), first(account, "01"), first(account, "25")
     checks = [
         (gui is None or gui.lower() != GUI, "26/00", f"GUI must be '{GUI}', found {gui!r}", "set 26/00"),
@@ -112,36 +120,36 @@ def check_account(issues, account):
         (not key and not url, "26", "neither key (26/01) nor URL (26/25)", "add key or URL"),
     ]
     for failed, fid, problem, fix in checks:
-        if failed: err(issues, fid, problem, fix)
-    if gui and gui.lower() == GUI and gui != GUI: warn(issues, "26/00", "GUI lowercase", GUI)
+        if failed: add_error(issues, fid, problem, fix)
+    if gui and gui.lower() == GUI and gui != GUI: add_warning(issues, "26/00", "GUI lowercase", GUI)
     if key:
         kind, problem = classify_key(key)
-        if problem: err(issues, "26/01", f"{kind} key is invalid: {problem}", "confirm the key")
-    if url and ("://" in url or " " in url): warn(issues, "26/25", "URL has scheme/space", "bare host/path")
+        if problem: add_error(issues, "26/01", f"{kind} key is invalid: {problem}", "confirm the key")
+    if url and ("://" in url or " " in url): add_warning(issues, "26/25", "URL has scheme/space", "bare host/path")
     unknown = [f for f in dict.fromkeys(sub_ids) if f not in SUBLABELS["26"]]
-    if unknown: warn(issues, "26", f"unknown subfields: {', '.join(unknown)}", "documented only")
+    if unknown: add_warning(issues, "26", f"unknown subfields: {', '.join(unknown)}", "documented only")
 
 
 def validate(payload):
     """Return (issues, fields). Errors break BR Code rules; warnings smell."""
     issues = []
     if not payload or len(payload) > MAX_PAYLOAD:
-        err(issues, "payload", "empty" if not payload else f"too long: {len(payload)} chars", "paste one")
+        add_error(issues, "payload", "empty" if not payload else f"too long: {len(payload)} chars", "paste one")
         return issues, []
     invalid = next((i for i, c in enumerate(payload) if not 32 <= ord(c) <= 126), None)
     if invalid is not None:
-        err(issues, "payload", f"{payload[invalid]!r} at {invalid} is not printable ASCII", "remove it")
+        add_error(issues, "payload", f"{payload[invalid]!r} at {invalid} is not printable ASCII", "remove it")
     fields, parse_issues = parse_level(payload)
     issues.extend(parse_issues)
     if parse_issues: return issues, fields  # Deeper checks would be noise.
     ids = [fid for fid, _, _ in fields]
     value = {fid: first(fields, fid) for fid in LABELS}
     for fid, count in Counter(ids).items():
-        if count > 1: err(issues, fid, f"field {fid} appears {count} times", "keep one copy")
+        if count > 1: add_error(issues, fid, f"field {fid} appears {count} times", "keep one copy")
     missing = [fid for fid in REQUIRED if fid not in ids]
-    if missing: err(issues, "payload", f"required fields absent: {', '.join(missing)}", "add them")
+    if missing: add_error(issues, "payload", f"required fields absent: {', '.join(missing)}", "add them")
     unknown = [f for f in dict.fromkeys(ids) if f not in LABELS]
-    if unknown: warn(issues, "payload", f"unknown fields: {', '.join(unknown)}", "keep if needed")
+    if unknown: add_warning(issues, "payload", f"unknown fields: {', '.join(unknown)}", "keep if needed")
     checks = [
         (ids[0] != "00" or value["00"] != "01", "00", "must start with 00 = '01'", "start 000201"),
         (ids[-1] != "63", "63", "CRC field 63 is not last", "nothing may follow the CRC"),
@@ -152,7 +160,7 @@ def validate(payload):
          f"bad amount '{value['54']}'", "positive, dot, <=2 decimals, e.g. 10.50"),
     ]
     for failed, fid, problem, fix in checks:
-        if failed: err(issues, fid, problem, fix)
+        if failed: add_error(issues, fid, problem, fix)
     if "26" in ids:
         account, sub_issues = parse_level(value["26"])
         issues.extend(sub_issues)
@@ -160,24 +168,24 @@ def validate(payload):
     for fid, limit, label in (("59", 25, "receiver name"), ("60", 15, "receiver city")):
         text = value[fid]
         if text is None: continue  # Absence is already a required-field error.
-        if not text.strip(): err(issues, fid, f"{label} is blank", f"max {limit} chars")
-        elif len(text) > limit: err(issues, fid, f"{label} {len(text)} chars, limit {limit}", "shorten")
+        if not text.strip(): add_error(issues, fid, f"{label} is blank", f"max {limit} chars")
+        elif len(text) > limit: add_error(issues, fid, f"{label} {len(text)} chars, limit {limit}", "shorten")
         elif text != normalize(text):
-            warn(issues, fid, f"{label} not normalized", f"use '{normalize(text)}'")
+            add_warning(issues, fid, f"{label} not normalized", f"use '{normalize(text)}'")
     if value["62"] is not None:
         subs, sub_issues = parse_level(value["62"])
         issues.extend(sub_issues)
         txid = first(subs, "05")
         if txid is not None and txid != "***" and not TXID.fullmatch(txid):
-            err(issues, "62/05", f"txid '{txid}' must be 1-25 alnum or ***", "remove symbols")
+            add_error(issues, "62/05", f"txid '{txid}' must be 1-25 alnum or ***", "remove symbols")
     if value["63"] is not None and ids[-1] == "63":
         expected = crc16(payload[:-4])
         if not re.fullmatch(r"[0-9A-Fa-f]{4}", value["63"]):
-            err(issues, "63", f"CRC '{value['63']}' is not four hex digits", "end 6304 + hex")
+            add_error(issues, "63", f"CRC '{value['63']}' is not four hex digits", "end 6304 + hex")
         elif value["63"].upper() != expected:
-            err(issues, "63", f"CRC mismatch: says {value['63'].upper()}, computed {expected}", "do not pay")
+            add_error(issues, "63", f"CRC mismatch: says {value['63'].upper()}, computed {expected}", "do not pay")
         elif value["63"] != expected:
-            warn(issues, "63", "CRC hex should be uppercase", f"write {expected}")
+            add_warning(issues, "63", "CRC hex should be uppercase", f"write {expected}")
     return issues, fields
 
 
@@ -243,8 +251,8 @@ def render_tree(rows, depth=0):
         yield from render_tree(row.get("children", []), depth + 1)
 
 
-render_issues = lambda issues: [
-    f"{i['level'].upper()} [{i['field']}] {i['problem']} Fix: {i['fix']}" for i in issues]
+def render_issues(issues):
+    return [f"{i['level'].upper()} [{i['field']}] {i['problem']} Fix: {i['fix']}" for i in issues]
 
 
 def render_decode(issues, fields, show_key=False):
