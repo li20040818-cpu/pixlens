@@ -144,9 +144,9 @@ with the official counter from the brief, included in this repository:
 
 ```text
 $ python3 sprint_count.py
-   280  pixlens.py
-   280  TOTAL of 300: inside the limit
-        2 test file(s) not counted
+   292  pixlens.py
+   292  TOTAL of 300: inside the limit
+        3 test file(s) not counted
 ```
 
 Longest source line: 115 characters.
@@ -165,13 +165,16 @@ Longest source line: 115 characters.
 python3 -m unittest discover -v
 ```
 
-31 tests cover: CRC16 known vector and tamper detection; static and
+41 tests cover: CRC16 known vector and tamper detection; static and
 dynamic payloads; generate → decode → validate round-trips; truncated,
 duplicated, missing and unknown fields; wrong GUI; key+URL together; bad
 amounts; name/city limits and accents; txid rules; every key type with
 check-digit failures; hostile inputs (empty, oversized, control characters,
-internal spaces); mixed audit batches with duplicates; CLI exit codes,
-JSON output, stdin and absence of tracebacks; and key masking.
+internal spaces); a mass mutation sweep (every-position replace/delete/
+insert and every truncation of both golden payloads, plus 3,000 seeded
+fuzz strings) proving no input crashes the tool; mixed audit batches with
+duplicates; CLI exit codes, JSON output, stdin and absence of tracebacks;
+and key masking.
 
 ## AI use
 
