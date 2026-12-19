@@ -116,7 +116,8 @@ def valid_amount(text): return bool(AMOUNT.fullmatch(text)) and Decimal(text) > 
 def check_account(issues, account):
     sub_ids = [fid for fid, _, _ in account]
     dup = [fid for fid, c in Counter(sub_ids).items() if c > 1]
-    if dup: add_error(issues, "26", f"duplicated subfields: {', '.join(dup)}", "keep one copy each")
+    if dup:
+        add_error(issues, "26", f"duplicated subfields: {', '.join(dup)}", "keep one copy each")
     gui, key, url = first(account, "00"), first(account, "01"), first(account, "25")
     checks = [
         (gui is None or gui.lower() != GUI, "26/00", f"GUI must be '{GUI}', found {gui!r}", "set 26/00"),
@@ -125,11 +126,13 @@ def check_account(issues, account):
     ]
     for failed, fid, problem, fix in checks:
         if failed: add_error(issues, fid, problem, fix)
-    if gui and gui.lower() == GUI and gui != GUI: add_warning(issues, "26/00", "GUI lowercase", GUI)
+    if gui and gui.lower() == GUI and gui != GUI:
+        add_warning(issues, "26/00", "GUI lowercase", GUI)
     if key:
         kind, problem = classify_key(key)
         if problem: add_error(issues, "26/01", f"{kind} key is invalid: {problem}", "confirm the key")
-    if url and ("://" in url or " " in url): add_warning(issues, "26/25", "URL has scheme/space", "bare host/path")
+    if url and ("://" in url or " " in url):
+        add_warning(issues, "26/25", "URL has scheme/space", "bare host/path")
     unknown = [f for f in dict.fromkeys(sub_ids) if f not in SUBLABELS["26"]]
     if unknown: add_warning(issues, "26", f"unknown subfields: {', '.join(unknown)}", "documented only")
 
