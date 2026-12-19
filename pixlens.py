@@ -78,10 +78,14 @@ def normalize(text):
 
 
 def check_digits_ok(digits, weights):
+    """CPF/CNPJ verifier digits: weighted sum mod 11, 0 when remainder < 2."""
     if len(set(digits)) == 1: return False  # 111... is not a real document.
-    digit = lambda part, ws: 0 if (r := sum(int(d) * w for d, w in zip(part, ws)) % 11) < 2 else 11 - r
-    pair = digit(digits[:-2], weights), digit(digits[:-1], [weights[0] + 1] + weights)
-    return digits[-2:] == f"{pair[0]}{pair[1]}"
+    def verifier(part, part_weights):
+        remainder = sum(int(d) * w for d, w in zip(part, part_weights)) % 11
+        return 0 if remainder < 2 else 11 - remainder
+    first_digit = verifier(digits[:-2], weights)
+    second_digit = verifier(digits[:-1], [weights[0] + 1] + weights)
+    return digits[-2:] == f"{first_digit}{second_digit}"
 
 
 def classify_key(key):
