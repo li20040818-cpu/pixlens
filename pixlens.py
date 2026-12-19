@@ -219,10 +219,13 @@ def build(key=None, url=None, name="", city="", amount=None, txid=None, descript
     ]
     problems += [message for failed, message in checks if failed]
     if problems: raise ValueError("\n".join(problems))
-    parts = [tlv("00", "01"), tlv("26", account), tlv("52", "0000"), tlv("53", "986"),
-             tlv("58", "BR"), tlv("59", clean_name), tlv("60", clean_city), tlv("62", tlv("05", txid or "***"))]
-    if url: parts.insert(1, tlv("01", "12"))  # Dynamic payloads are single-use.
-    if amount is not None: parts.insert(5 if url else 4, tlv("54", f"{Decimal(amount):.2f}"))
+    # Assemble in canonical BR Code field order; optionals slot in by ID.
+    parts = [tlv("00", "01")]
+    if url: parts.append(tlv("01", "12"))  # Dynamic payloads are single-use.
+    parts += [tlv("26", account), tlv("52", "0000"), tlv("53", "986")]
+    if amount is not None: parts.append(tlv("54", f"{Decimal(amount):.2f}"))
+    parts += [tlv("58", "BR"), tlv("59", clean_name), tlv("60", clean_city),
+              tlv("62", tlv("05", txid or "***"))]
     body = "".join(parts) + "6304"
     return body + crc16(body), warnings
 
