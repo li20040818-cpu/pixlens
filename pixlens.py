@@ -194,8 +194,11 @@ def build(key=None, url=None, name="", city="", amount=None, txid=None, descript
     text_ok = lambda text, limit: 0 < len(text) <= limit and re.fullmatch(r"[A-Z0-9 .'-]+", text)
     checks = [
         (bool(key) == bool(url), "give exactly one of --key (static) or --url (dynamic)"),
-        (bool(url) and (" " in url or "://" in url), "URL must be bare host/path, no scheme"),
-        (bool(description) and (bool(url) or len(description) > 72), "description: static, max 72"),
+        (bool(url) and ("://" in url or not all(33 <= ord(c) <= 126 for c in url)),
+         "URL must be bare printable host/path, no scheme"),
+        (bool(description) and (bool(url) or len(description) > 72
+         or not all(32 <= ord(c) <= 126 for c in description)),
+         "description: static, max 72, printable ASCII"),
         (not text_ok(clean_name, 25), f"name '{clean_name}' must be 1-25 BR Code chars"),
         (not text_ok(clean_city, 15), f"city '{clean_city}' must be 1-15 BR Code chars"),
         (amount is not None and not valid_amount(amount), f"amount '{amount}' is invalid"),
