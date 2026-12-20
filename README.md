@@ -186,4 +186,6 @@ submitted code.
 
 ## Demo
 
-Video link will be added here before submission.
+[Watch the 82-second demo video](demo.mp4) — decode, tamper detection,
+generation with round-trip, batch audit, line counter and tests, using the
+fictitious examples from this README.
